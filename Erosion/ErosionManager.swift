@@ -35,7 +35,6 @@ struct FMNavObj: Identifiable, Hashable {
 
 final class ErosionManager: ObservableObject {
     static let shared = ErosionManager()
-    @Published var logOutput = ""
     @Published var shouldRespring = false
     @Published var refreshFiles = false
     

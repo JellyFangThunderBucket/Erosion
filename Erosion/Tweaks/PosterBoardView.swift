@@ -18,7 +18,6 @@ enum PBMsg {
     static var corruption = "Please ensure that none of your wallpapers are corrupted, and try again."
     static var finishApply = "PosterBoard will open once you continue. Please kill it from the App Switcher. If no wallpapers show up, try resetting Collections, MercuryPoster, or Videos in the settings."
     static var applyInfo = "If no wallpapers appear inside of PosterBoard, reset Collections in Settings and try again."
-    static var imprtFailed = "Ensure that you've selected a vaild wallpaper file and try again."
 }
 
 struct PosterBoardView: View {
@@ -33,6 +32,7 @@ struct PosterBoardView: View {
     @AppStorage("hasShownFirstRunMsg") private var hasShownFirstRunMsg = false
     
     @State private var showImporter = false
+    @State private var importingPackage = false
     let columns = Array(repeating: GridItem(.flexible()), count: device.userInterfaceIdiom == .pad ? 4 : 2)
     
     var body: some View {
@@ -210,11 +210,16 @@ struct PosterBoardView: View {
                 .disabled(!fm.fileExists(atPath: AppURL.pb.path))
             }
         }
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item]) { result in
-            let res = handleImport(result)
-            if !res {
-                Alertinator.shared.alert(title: "Failed to import .tendies!", body: PBMsg.imprtFailed)
+        .disabled(importingPackage)
+        .overlay {
+            if importingPackage {
+                ProgressView("Importing wallpaper")
+                    .padding()
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }
+        }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item]) { result in
+            handleImport(result)
         }
     }
     
@@ -271,25 +276,25 @@ struct PosterBoardView: View {
         }
     }
     
-    private func handleImport(_ result: Result<URL, Error>) -> Bool {
+    private func handleImport(_ result: Result<URL, Error>) {
         switch result {
         case .success(let fileURL):
-            let stopAccess = fileURL.startAccessingSecurityScopedResource()
-            defer {
-                if stopAccess {
-                    fileURL.stopAccessingSecurityScopedResource()
+            let folder = AppURL.pbFolders
+            let importer = pbHandler
+            importingPackage = true
+            Task {
+                defer { importingPackage = false }
+                do {
+                    let collection = try await Task.detached(priority: .userInitiated) {
+                        try importer.makeObjectFromTendies(at: fileURL, in: folder)
+                    }.value
+                    tendiesArray.append(collection)
+                } catch {
+                    Alertinator.shared.alert(title: "Failed to import wallpaper", body: error.localizedDescription)
                 }
             }
-            if let tendies = pbHandler.makeObjectFromTendies(at: fileURL) {
-                withAnimation {
-                    tendiesArray.append(tendies)
-                }
-            }
-            return true
         case .failure(let error):
-            print("(pb) failed to import file: \(error.localizedDescription)")
-            return false
+            Alertinator.shared.alert(title: "Failed to import wallpaper", body: error.localizedDescription)
         }
     }
 }
-

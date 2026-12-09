@@ -1,7 +1,8 @@
 .DS_Store
 build/
 xcuserdata/
-xcshareddata/
 *.ipa
 *.xcuserstate
 .ldid.*
+.build/
+.swiftpm/
