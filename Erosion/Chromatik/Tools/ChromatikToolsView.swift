@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -359,7 +360,9 @@ private struct ColorToolView: View {
         guard UIColor(color).getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return nil }
         let bytes = [red, green, blue, alpha].map { Int((min(max($0, 0), 1) * 255).rounded()) }
         let hex = bytes.map { String(format: "%02X", $0) }.joined()
-        let opacity = alpha.formatted(.number.precision(.fractionLength(0...3)).locale(Locale(identifier: "en_US_POSIX")))
+        let opacityStyle = FloatingPointFormatStyle<Double>(locale: Locale(identifier: "en_US_POSIX"))
+            .precision(.fractionLength(0...3))
+        let opacity = opacityStyle.format(Double(alpha))
         return "#\(hex)\nrgba(\(bytes[0]), \(bytes[1]), \(bytes[2]), \(opacity))"
     }
 }
