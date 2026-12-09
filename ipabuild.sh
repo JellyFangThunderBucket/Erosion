@@ -1,78 +1,60 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-set -e
+set -euo pipefail
 
-cd "$(dirname "$0")"
+workspace="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+configuration=Release
+artifact=CHROMATIK.ipa
 
-APPLICATION_NAME=Erosion
-
-echo "[*] $APPLICATION_NAME Build Script"
-
-rm -rf build
-
-if ls *.ipa 1> /dev/null 2>&1; then
-    rm -rf *.ipa
+case "${1:-}" in
+    "") ;;
+    --debug)
+        configuration=Debug
+        artifact=CHROMATIK.debug.ipa
+        ;;
+    *)
+        echo "Usage: $0 [--debug]" >&2
+        exit 2
+        ;;
+esac
+if (( $# > 1 )); then
+    echo "Usage: $0 [--debug]" >&2
+    exit 2
 fi
 
-WORKING_LOCATION="$(pwd)"
-
-if [ ! -d "build" ]; then
-    mkdir build
+if ! command -v xcodebuild >/dev/null || ! xcrun --sdk iphoneos --show-sdk-path >/dev/null; then
+    echo "The iOS SDK and a full Xcode installation are required." >&2
+    exit 1
 fi
 
-cd build
+mkdir -p "$workspace/build"
+stage="$(mktemp -d "$workspace/build/chromatik.XXXXXXXX")"
+trap 'rm -rf "$stage"' EXIT
 
-echo "[*] Building..."
-if [[ $* == *--debug* ]]; then
-xcodebuild -project "$WORKING_LOCATION/$APPLICATION_NAME.xcodeproj" \
-    -scheme "$APPLICATION_NAME" \
-    -configuration Debug \
-    -derivedDataPath "$WORKING_LOCATION/build/DerivedDataApp" \
+xcodebuild -project "$workspace/Erosion.xcodeproj" \
+    -scheme Erosion \
+    -configuration "$configuration" \
+    -derivedDataPath "$stage/DerivedData" \
     -destination 'generic/platform=iOS' \
-    clean build \
-    CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_ENTITLEMENTS="" CODE_SIGNING_ALLOWED="NO"
+    build \
+    CODE_SIGN_IDENTITY="" CODE_SIGN_ENTITLEMENTS="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
 
-DD_APP_PATH="$WORKING_LOCATION/build/DerivedDataApp/Build/Products/Debug-iphoneos/$APPLICATION_NAME.app"
-TARGET_APP="$WORKING_LOCATION/build/$APPLICATION_NAME.app"
-cp -r "$DD_APP_PATH" "$TARGET_APP"
-else
-xcodebuild -project "$WORKING_LOCATION/$APPLICATION_NAME.xcodeproj" \
-    -scheme "$APPLICATION_NAME" \
-    -configuration Release \
-    -derivedDataPath "$WORKING_LOCATION/build/DerivedDataApp" \
-    -destination 'generic/platform=iOS' \
-    clean build \
-    CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_ENTITLEMENTS="" CODE_SIGNING_ALLOWED="NO" ASSETCATALOG_COMPILER_OPTIMIZATION=space DEPLOYMENT_POSTPROCESSING=YES STRIP_SWIFT_SYMBOLS=YES SEPARATE_STRIP=YES STRIP_STYLE=all
+mkdir "$stage/Payload"
+app="$stage/Payload/Erosion.app"
+ditto "$stage/DerivedData/Build/Products/$configuration-iphoneos/Erosion.app" "$app"
 
-DD_APP_PATH="$WORKING_LOCATION/build/DerivedDataApp/Build/Products/Release-iphoneos/$APPLICATION_NAME.app"
-TARGET_APP="$WORKING_LOCATION/build/$APPLICATION_NAME.app"
-cp -r "$DD_APP_PATH" "$TARGET_APP"
+# Xcode may emit a linker ad-hoc signature even when provisioning is disabled.
+if codesign --display "$app" >/dev/null 2>&1; then
+    codesign --remove-signature "$app"
 fi
+rm -rf "$app/_CodeSignature"
+rm -f "$app/embedded.mobileprovision"
+cp "$workspace/LICENSE" "$app/LICENSE"
 
-echo "[*] Stripping signature..."
-codesign --remove "$TARGET_APP"
-if [ -e "$TARGET_APP/_CodeSignature" ]; then
-    rm -rf "$TARGET_APP/_CodeSignature"
-fi
-if [ -e "$TARGET_APP/embedded.mobileprovision" ]; then
-    rm -rf "$TARGET_APP/embedded.mobileprovision"
-fi
-
-echo "[*] Adding entitlements..."
-ldid -S"$WORKING_LOCATION/Erosion/Erosion.entitlements" "$TARGET_APP"
-
-echo "[*] Packaging..."
-mkdir Payload
-cp -r $APPLICATION_NAME.app Payload/$APPLICATION_NAME.app
-zip -9vr $APPLICATION_NAME.ipa Payload
-
-echo "[*] All done, cleaning up..."
-rm -rf Payload
-
-cd ..
-if [[ $* == *--debug* ]]; then
-mv "$WORKING_LOCATION/build/$APPLICATION_NAME.ipa" ./$APPLICATION_NAME.debug.ipa
-else
-mv "$WORKING_LOCATION/build/$APPLICATION_NAME.ipa" .
-fi
-rm -rf "$WORKING_LOCATION/build/"
+(
+    cd "$stage"
+    zip -qry "$artifact" Payload
+    unzip -tq "$artifact"
+)
+mv -f "$stage/$artifact" "$workspace/$artifact"
+printf 'Created %s\n' "$workspace/$artifact"

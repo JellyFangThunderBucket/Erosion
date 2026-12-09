@@ -242,70 +242,58 @@ final class KeypadManager: ObservableObject {
     
     // by far the most annoying piece of swift i've ever had to write. but, it works how it should, so i'm happy.
     // -lunginspector, 9/11/26
-    func importTheme(fromURL fileURL: URL) -> Bool {
-        do {
-            // create a temp dir for extraction
-            var filesURL = URL.temporaryDirectory.appendingPathComponent(fileURL.deletingPathExtension().lastPathComponent + "_\(UUID())_EROSIONTMP")
-            try fm.createDirectory(at: filesURL, withIntermediateDirectories: true)
-            try Compression.shared.extract(path: fileURL, to: filesURL)
-            let dirURLs = try fm.contentsOfDirectory(at: filesURL, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
-            if dirURLs.count < 1 {
-                throw "no files found inside of extracted folder!"
-            } else if dirURLs.count == 1 {
-                filesURL = filesURL.appendingPathComponent(dirURLs[0].lastPathComponent)
-            } else {
-                if let index = dirURLs.firstIndex(where: { $0.lastPathComponent == "TelephonyUI-8" || $0.lastPathComponent == "TelephonyUI-9" || $0.lastPathComponent == "TelephonyUI-10" }) {
-                    filesURL = filesURL.appendingPathComponent(dirURLs[index].lastPathComponent)
-                } else {
-                    throw "no telephonyui folders found inside of extracted folder!"
-                }
-            }
-            // once extracted check each file for a match with the right image
-            var replaceCount = 0
-            let fileURLs = try fm.contentsOfDirectory(at: filesURL, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
-            for fileURL in fileURLs {
-                let split = fileURL.lastPathComponent.split(separator: "-").map { String($0) }
-                //print(split)
-                let fileForAppr = UIScreen.main.traitCollection.userInterfaceStyle == .dark ? "white" : "mask"
-                // for appearance - get appearance for key ("white"-dark, "mask"-light) and see if it matches the current appearance too
-                let apprName = {
-                    if split.indices.contains(3) {
-                        let appearance = split[3].split(separator: ".")[0]
-                        if appearance == fileForAppr {
-                            return split[3]
-                        }
-                    }
-                    if split.indices.contains(2) {
-                        let appearance = split[2].split(separator: ".")[0]
-                        if appearance == fileForAppr {
-                            return split[2]
-                        }
-                    }
-                    return ""
-                }()
-                //print(apprName)
-                if split.indices.contains(1) {
-                    // lookup for key
-                    let keyNum = split[1]
-                    //print("(kp) fileName: \(fileURL.lastPathComponent), keyNum: \(keyNum), appearance: \(appearance), fileForAppr: \(fileForAppr), apprName: \(apprName)")
-                    // check if that's the appearance we actually want
-                    if let id = KeypadID.allCases.first(where: { $0.fileNames.contains { $0.contains(keyNum) && $0.contains(apprName) }}) {
-                        //print("(kp) found image! lookup: \(keyNum), fileName: \(fileURL.lastPathComponent)")
-                        let data = try Data(contentsOf: fileURL)
-                        updateKeypadItem(forID: id, withData: data, ogData: data)
-                        replaceCount += 1
-                    }
-                }
-            }
-            if replaceCount < 1 {
-                throw "the file was unzipped, but no keys were found?"
-            }
-            print("(kp) successfully imported theme! fileName: \(fileURL.lastPathComponent), imported keys: \(replaceCount)")
-            return true
-        } catch {
-            print("(kp) failed to import theme: \(error.localizedDescription)")
+    func importTheme(fromURL fileURL: URL) async throws {
+        let prefersWhite = UIScreen.main.traitCollection.userInterfaceStyle == .dark
+        let worker = Task.detached(priority: .userInitiated) {
+            try Self.loadTheme(from: fileURL, prefersWhite: prefersWhite)
         }
-        return false
+        let assets = try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        try Task.checkCancellation()
+
+        // Both keypad enums list the keys in row order.
+        let keys = Dictionary(uniqueKeysWithValues: zip(KeypadID.allCases, StudioDialerKey.allCases))
+        mpKeypad = mpKeypad.map { item in
+            guard let key = keys[item.kpID], let data = assets[key] else { return item }
+            var updated = item
+            updated.imgData = data
+            updated.ogImgData = data
+            return updated
+        }
+    }
+
+    nonisolated private static func loadTheme(from url: URL, prefersWhite: Bool) throws -> [StudioDialerKey: Data] {
+        let hasScope = url.startAccessingSecurityScopedResource()
+        defer { if hasScope { url.stopAccessingSecurityScopedResource() } }
+
+        let entries = try ChromatikZIP.inspect(url, allowTar: true)
+        let paths = try StudioDialerFormat.assets(in: entries.filter { !$0.isDirectory }.map(\.path))
+        let limit = 8 * 1024 * 1024
+        let selectedPaths = Set(paths.values.flatMap { $0 })
+        if let oversized = entries.first(where: { selectedPaths.contains($0.path) && $0.size > limit }) {
+            throw StudioFormatError.invalidDialerAsset(oversized.path)
+        }
+
+        let staging = URL.temporaryDirectory.appendingPathComponent("Erosion-Dialer-\(UUID())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try ChromatikZIP.extract(url, to: staging, allowTar: true)
+
+        let preferredSuffix = prefersWhite ? "--white.png" : "--mask.png"
+        var assets: [StudioDialerKey: Data] = [:]
+        for (key, variants) in paths {
+            guard let preferred = variants.first(where: { $0.lowercased().hasSuffix(preferredSuffix) }) ?? variants.first
+            else { continue }
+            for path in variants {
+                try Task.checkCancellation()
+                let data = try StudioImages.read(staging.appendingPathComponent(path), limit: limit)
+                guard StudioImages.isPNG(data) else { throw StudioFormatError.invalidDialerAsset(path) }
+                if path == preferred { assets[key] = data }
+            }
+        }
+        return assets
     }
 }
 

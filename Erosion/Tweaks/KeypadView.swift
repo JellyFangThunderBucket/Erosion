@@ -24,6 +24,7 @@ struct KeypadView: View {
     @State private var custW = 0
     @State private var custH = 0
     @State private var showFileImporter = false
+    @State private var importingTheme = false
     
     var body: some View {
         VStack {
@@ -79,6 +80,7 @@ struct KeypadView: View {
                     Image(systemName: "checkmark")
                 }
                 .buttonStyle(KeypadButtonStyle(isConfirm: true))
+                .disabled(importingTheme)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.top, 10)
             }
@@ -133,9 +135,10 @@ struct KeypadView: View {
             }
             ToolbarSpacer(placement: .topBarTrailing)
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Import") {
+                Button(importingTheme ? "Importing…" : "Import") {
                     showFileImporter = true
                 }
+                .disabled(importingTheme)
             }
         }
         .onAppear {
@@ -202,22 +205,16 @@ struct KeypadView: View {
     private func handleImport(_ result: Result<URL, Error>) {
         switch result {
         case .success(let fileURL):
-            do {
-                let stopAccess = fileURL.startAccessingSecurityScopedResource()
-                defer {
-                    if stopAccess {
-                        fileURL.stopAccessingSecurityScopedResource()
-                    }
-                }
-                let res = kpMgr.importTheme(fromURL: fileURL)
-                if res {
+            importingTheme = true
+            Task {
+                defer { importingTheme = false }
+                do {
+                    try await kpMgr.importTheme(fromURL: fileURL)
                     Haptic.shared.play(.soft)
-                } else {
-                    throw "failed to import theme!"
+                } catch {
+                    print("(kp) failed to import theme: \(error.localizedDescription)")
+                    Alertinator.shared.alert(title: "Failed to import file", body: error.localizedDescription)
                 }
-            } catch {
-                print("(kp) failed to import theme: \(error.localizedDescription)")
-                Alertinator.shared.alert(title: "Failed to import file!", body: AppMsg.opFailed)
             }
         case .failure(let error):
             print("(kp) failed to import file: \(error.localizedDescription)")

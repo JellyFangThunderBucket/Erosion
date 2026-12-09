@@ -32,99 +32,15 @@ enum CompressionErrors: Swift.Error, LocalizedError, CustomStringConvertible {
     }
 }
 
-public struct ArchiveOptions: OptionSet {
-    public let rawValue: CInt
-    
-    public init(rawValue: CInt) {
-        self.rawValue = rawValue
-    }
-    
-    public static let restoreOwner =            ArchiveOptions(rawValue: ARCHIVE_EXTRACT_OWNER)
-    public static let restorePermissions =      ArchiveOptions(rawValue: ARCHIVE_EXTRACT_PERM)
-    public static let restoreTime =             ArchiveOptions(rawValue: ARCHIVE_EXTRACT_TIME)
-    public static let dontOverwite =            ArchiveOptions(rawValue: ARCHIVE_EXTRACT_NO_OVERWRITE)
-    public static let unlink =                  ArchiveOptions(rawValue: ARCHIVE_EXTRACT_UNLINK)
-
-    public static let restoreACLs =             ArchiveOptions(rawValue: ARCHIVE_EXTRACT_ACL)
-    public static let restoreFFLags =           ArchiveOptions(rawValue: ARCHIVE_EXTRACT_FFLAGS)
-    public static let restoreXattrs =           ArchiveOptions(rawValue: ARCHIVE_EXTRACT_XATTR)
-    public static let secureSymlinks =          ArchiveOptions(rawValue: ARCHIVE_EXTRACT_SECURE_SYMLINKS)
-    public static let secureNoDotDot =          ArchiveOptions(rawValue: ARCHIVE_EXTRACT_SECURE_NODOTDOT)
-    public static let dontCreateParentDirs =    ArchiveOptions(rawValue: ARCHIVE_EXTRACT_NO_AUTODIR)
-    public static let sparse =                  ArchiveOptions(rawValue: ARCHIVE_EXTRACT_SPARSE)
-    public static let includeMacOSMetadata =    ArchiveOptions(rawValue: ARCHIVE_EXTRACT_MAC_METADATA)
-    public static let dontUseHFSCompression =   ArchiveOptions(rawValue: ARCHIVE_EXTRACT_NO_HFS_COMPRESSION)
-    public static let forceUseHFSCompression =  ArchiveOptions(rawValue: ARCHIVE_EXTRACT_HFS_COMPRESSION_FORCED)
-    public static let rejectAbsolutePaths =     ArchiveOptions(rawValue: ARCHIVE_EXTRACT_SECURE_NOABSOLUTEPATHS)
-}
-
 public class Compression {
     public static let shared = Compression()
     
     private init() {}
     
-    public func extract(
-        path compressedFile: URL,
-        to destination: URL,
-        options: ArchiveOptions = [.restoreTime, .restorePermissions, .restoreACLs, .restoreFFLags]
-    ) throws {
-        let flags = options.rawValue
-        
-        let a = archive_read_new()
-        archive_read_support_format_all(a)
-        archive_read_support_filter_all(a)
-        
-        let ext = archive_write_disk_new()
-        archive_write_disk_set_options(ext, flags)
-        
-        let archiveEntry = archive_entry_new()
-        var r: CInt = 0
-        
-        defer {
-            archive_read_close(a)
-            archive_read_free(a)
-            archive_write_close(ext)
-            archive_write_free(ext)
-        }
-        
-        try compressedFile.withUnsafeFileSystemRepresentation { fsRepresentation in
-            guard let fsRepresentation = fsRepresentation,
-                  archive_read_open_filename(a, fsRepresentation, 10240) == ARCHIVE_OK else {
-                throw CompressionErrors.failedToExtract(description: "Failed to open compressed archive \(compressedFile.path)")
-            }
-        }
-        
-        while true {
-            r = archive_read_next_header2(a, archiveEntry)
-            if r == ARCHIVE_EOF { break } // we're done here.
-            
-            if r < ARCHIVE_OK {
-                throw CompressionErrors.failedToExtract(description: .archiveError(for: a))
-            }
-            
-            let currentPathBeingProcessed = archive_entry_pathname(archiveEntry)!
-            let fullOutputPath = destination.appendingPathComponent(String(cString: currentPathBeingProcessed))
-            fullOutputPath.withUnsafeFileSystemRepresentation { fsRepresentation in
-                archive_entry_set_pathname(archiveEntry, fsRepresentation)
-            }
-            
-            r = archive_write_header(ext, archiveEntry)
-            if (r < ARCHIVE_OK) {
-                throw CompressionErrors.failedToExtract(description: .archiveError(for: ext))
-            }
-            
-            if archive_entry_size(archiveEntry) > 0 {
-                try copyData(ar: a, aw: ext)
-            }
-            
-            r = archive_write_finish_entry(ext)
-            if (r < ARCHIVE_OK) {
-                throw CompressionErrors.failedToExtract(description: .archiveError(for: ext))
-            }
-            
-        }
+    public func extract(path compressedFile: URL, to destination: URL) throws {
+        try ChromatikZIP.extract(compressedFile, to: destination, allowTar: true)
     }
-    
+
     /// Compresses the paths given (alongside their subdirectories)  to the given outputPath.
     /// The process handler is called on every URL which gets processed, hence the name
 	public func compress(paths: [URL], outputPath: URL, format: FormatType, filenameExcludes: [String] = [], processHandler: ((URL) -> Void)? = nil) throws {
@@ -135,7 +51,7 @@ public class Compression {
         var fd: CInt = 0
         var len: Int = 0
         
-        archive_write_add_filter_gzip(a)
+        if format == .tar { archive_write_add_filter_gzip(a) }
         format.apply(to: a)
         try outputPath.withUnsafeFileSystemRepresentation { fsRepresentation in
             guard archive_write_open_filename(a, fsRepresentation) == ARCHIVE_OK else {
@@ -204,28 +120,6 @@ public class Compression {
         
         archive_write_close(a)
         archive_write_free(a)
-    }
-    
-    private func copyData(ar: OpaquePointer?, aw: OpaquePointer?) throws {
-        var r: CInt = 0
-        var size = 0
-        var buffer: UnsafeRawPointer? = nil
-        var offset: la_int64_t = 0
-        
-        while true {
-            r = archive_read_data_block(ar, &buffer, &size, &offset)
-            if r == ARCHIVE_EOF { break } // we're done here.
-            // libarchive didn't return an okay status, throw error
-            if r < ARCHIVE_OK {
-                throw CompressionErrors.failedToCopyData(description: "Error occured while trying to read data block: \(String.archiveError(for: ar))")
-            }
-            
-            
-            r = CInt(archive_write_data_block(aw, buffer, Int(size), offset))
-            if r < ARCHIVE_OK {
-                throw CompressionErrors.failedToCopyData(description: "Failed to write data block: \(String.archiveError(for: aw))")
-            }
-        }
     }
     
     public enum FormatType: CaseIterable, CustomStringConvertible {

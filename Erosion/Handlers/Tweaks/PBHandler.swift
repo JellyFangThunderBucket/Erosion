@@ -7,7 +7,7 @@
 
 import Foundation
 
-struct TendiesObject: Identifiable, Codable {
+nonisolated struct TendiesObject: Identifiable, Codable, Sendable {
     var id = UUID()
     var name: String
     var folderName: String
@@ -16,7 +16,7 @@ struct TendiesObject: Identifiable, Codable {
     var targetDescr: PBPath = .wpKit
 }
 
-enum PBPath: String, Codable, CaseIterable {
+nonisolated enum PBPath: String, Codable, CaseIterable, Sendable {
     case wpKit, mercury, photos
     
     var path: String {
@@ -28,11 +28,16 @@ enum PBPath: String, Codable, CaseIterable {
     }
 }
 
-final class PBHandler {
-    func makeObjectFromTendies(at url: URL) -> TendiesObject? {
+nonisolated final class PBHandler: Sendable {
+    private let fm = FileManager.default
+
+    func makeObjectFromTendies(at url: URL, in collectionsDirectory: URL) throws -> TendiesObject {
+        let hasScope = url.startAccessingSecurityScopedResource()
+        defer { if hasScope { url.stopAccessingSecurityScopedResource() } }
         let rawURL = URL.temporaryDirectory.appendingPathComponent("ImportedTendies_\(url.lastPathComponent)_\(UUID())")
+        defer { try? fm.removeItem(at: rawURL) }
         do {
-            try Compression.shared.extract(path: url, to: rawURL)
+            try ChromatikZIP.extract(url, to: rawURL, allowTar: true)
             
             // before anything else, we need to get the urls at which the descriptors are stored. the only problem: importing this SUCKS SO MUCH BECAUSE NO ONE MADE A SPECIFIC FORMAT THAT .tendies SHOULD BE STRUCTRED IN!!!
             // this won't be fun.
@@ -87,13 +92,22 @@ final class PBHandler {
                 return nil
             }
             
-            if let descrURLs = getDescriptorURLs() {
+            if let descrURLs = getDescriptorURLs(), !descrURLs.isEmpty {
+                for descriptor in descrURLs {
+                    let values = try descriptor.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                    guard values.isDirectory == true, values.isSymbolicLink != true else {
+                        throw StudioFormatError.noWallpaperDescriptors
+                    }
+                }
                 let tendiesName = url.deletingPathExtension().lastPathComponent
                 var tendiesObject = TendiesObject(name: tendiesName, folderName: "", descrNames: [], targetDescr: pbPath)
                 tendiesObject.folderName = "ImportedTendies_\(tendiesName)_\(UUID())"
-                let descrRootURL = AppURL.pbFolders.appendingPathComponent(tendiesObject.folderName)
-                try fm.createDirIfNeeded(at: descrRootURL)
+                let descrRootURL = collectionsDirectory.appendingPathComponent(tendiesObject.folderName)
+                try fm.createDirectory(at: descrRootURL, withIntermediateDirectories: true)
+                var imported = false
+                defer { if !imported { try? fm.removeItem(at: descrRootURL) } }
                 for url in descrURLs {
+                    try Task.checkCancellation()
                     let descrName = tendiesObject.targetDescr == .mercury ? url.lastPathComponent : UUID().uuidString
                     let targetURL = descrRootURL.appendingPathComponent(descrName)
                     try fm.moveItem(at: url, to: targetURL)
@@ -102,13 +116,15 @@ final class PBHandler {
                         randomizeWPIds(targetURL)
                     }
                 }
-                print("(pb) imported new .tendies successfully!\nObject: \(tendiesObject)")
+                imported = true
+                print("(pb) imported .tendies package with \(descrURLs.count) descriptor folders")
                 return tendiesObject
             }
+            throw StudioFormatError.noWallpaperDescriptors
         } catch {
-            print("(pb) failed to extract .tendies: \(error.localizedDescription)")
+            print("(pb) failed to import .tendies: \(error.localizedDescription)")
+            throw error
         }
-        return nil
     }
     
     private func randomizeWPIds(_ descrURL: URL) {
@@ -140,12 +156,10 @@ final class PBHandler {
         do {
             guard let data = fm.contents(atPath: url.path),
                   var dict = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String : Any] else {
-                throw "failed to get plist!"
+                throw StudioFormatError.invalidWallpaperMetadata
             }
             dict[key] = value
-            guard let newData = try? PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0) else {
-                throw "failed to serialize dict!"
-            }
+            let newData = try PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0)
             try newData.write(to: url)
         } catch {
             print("(pb) failed to update plist: \(error.localizedDescription)")
