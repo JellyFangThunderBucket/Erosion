@@ -98,10 +98,12 @@ struct ChromatikInspectorView: View {
                 }
             }
         }
-        .fileImporter(isPresented: $showPicker, allowedContentTypes: [.item]) { result in
+        .chromatikSingleFileImporter(isPresented: $showPicker, allowedContentTypes: [.data], asCopy: false) { result in
+            let action = picker
+            picker = nil
             switch result {
             case let .success(url):
-                switch picker {
+                switch action {
                 case .open:
                     imported = url
                     onOpen(url)
@@ -111,7 +113,6 @@ struct ChromatikInspectorView: View {
                 }
             case let .failure(error): alert = InspectorPrivacy.redact(error.localizedDescription)
             }
-            picker = nil
         }
         .fileExporter(isPresented: $showExporter, document: export, contentType: .plainText, defaultFilename: "CHROMATIK Inspection") { result in
             if case let .failure(error) = result { alert = InspectorPrivacy.redact(error.localizedDescription) }

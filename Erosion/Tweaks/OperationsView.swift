@@ -113,7 +113,7 @@ struct OperationsView: View {
             }
         }
         .navigationTitle("File Operations")
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item]) { result in
+        .chromatikSingleFileImporter(isPresented: $showImporter, allowedContentTypes: [.item]) { result in
             handleImport(result)
         }
     }

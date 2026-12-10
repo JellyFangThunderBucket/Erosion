@@ -92,7 +92,7 @@ struct ChromatikExplorerView: View {
             }
         }
         .refreshable { await reload(store.current) }
-        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+        .chromatikSingleFileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder], asCopy: false) { result in
             Task {
                 do { try await store.addFolder(result.get()) }
                 catch { issue = ExplorerIssue(error) }

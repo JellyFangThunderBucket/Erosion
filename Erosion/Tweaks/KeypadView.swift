@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 import PhotosUI
 
@@ -147,7 +148,7 @@ struct KeypadView: View {
             }
             kpMgr.getCurrentKeypads(size: size, saveOgData: true)
         }
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { result in
+        .chromatikSingleFileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { result in
             handleImport(result)
         }
     }

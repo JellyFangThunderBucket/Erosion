@@ -218,7 +218,7 @@ struct PosterBoardView: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }
         }
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item]) { result in
+        .chromatikSingleFileImporter(isPresented: $showImporter, allowedContentTypes: [.item]) { result in
             handleImport(result)
         }
     }

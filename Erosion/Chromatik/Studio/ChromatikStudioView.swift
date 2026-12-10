@@ -81,12 +81,11 @@ struct ChromatikStudioView: View {
         .navigationTitle("Studio")
         .disabled(busy)
         .overlay { if busy { ProgressView().padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8)) } }
-        .fileImporter(isPresented: $showingImporter, allowedContentTypes: importSelection == .dialer ? [.zip] : [.item],
-                      allowsMultipleSelection: false) { result in
+        .chromatikSingleFileImporter(isPresented: $showingImporter, allowedContentTypes: [.data]) { result in
             guard let type = importSelection else { return }
+            importSelection = nil
             switch result {
-            case .success(let urls):
-                if let url = urls.first { importFile(url, type: type) }
+            case .success(let url): importFile(url, type: type)
             case .failure(let error): self.error = error.localizedDescription
             }
         }
@@ -191,13 +190,15 @@ struct ChromatikStudioView: View {
         }
     }
 
-    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+    private func run(failureMessage: String? = nil, _ action: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
         busy = true
         Task {
             defer { busy = false }
             do { try await action() }
-            catch { self.error = error.localizedDescription }
+            catch {
+                self.error = [failureMessage, error.localizedDescription].compactMap { $0 }.joined(separator: "\n\n")
+            }
         }
     }
 
@@ -222,7 +223,7 @@ struct ChromatikStudioView: View {
     }
 
     private func importFile(_ url: URL, type: SectionSelection) {
-        run {
+        run(failureMessage: type == .dialer ? "Couldn’t import the Dialer ZIP." : "Couldn’t import the PosterBoard package.") {
             switch type {
             case .dialer:
                 let draft = try await Task.detached(priority: .userInitiated) { try StudioLibrary.dialer(from: url) }.value

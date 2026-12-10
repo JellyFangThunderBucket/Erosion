@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 import QuickLook
 import Combine
@@ -286,7 +287,7 @@ struct FileBrowserView: View {
                 .labelStyle(.iconOnly)
             }
         }
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { result in
+        .chromatikSingleFileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { result in
             handleImport(result)
         }
         .refreshable {

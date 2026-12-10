@@ -102,10 +102,12 @@ struct StudioDialerEditor: View {
         .interactiveDismissDisabled(busy || draft != original)
         .disabled(busy)
         .overlay { if busy { ProgressView().padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8)) } }
-        .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.image], allowsMultipleSelection: importMode == .batch) { result in
+        .chromatikFileImporter(isPresented: $showingImporter, allowedContentTypes: [.image], allowsMultipleSelection: importMode == .batch) { result in
             switch result {
             case .success(let urls): importArtwork(urls, mode: importMode)
-            case .failure(let error): self.error = error.localizedDescription
+            case .failure(let error):
+                guard (error as? CocoaError)?.code != .userCancelled else { return }
+                self.error = error.localizedDescription
             }
         }
         .fileExporter(isPresented: $showingExporter, document: export, contentType: .zip, defaultFilename: export?.name) { result in

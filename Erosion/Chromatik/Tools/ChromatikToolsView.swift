@@ -259,7 +259,7 @@ private struct InspectionToolView: View {
         }
         .listStyle(.insetGrouped)
         .chromatikWorkspace()
-        .fileImporter(isPresented: $showsImport, allowedContentTypes: contentTypes) { selection in
+        .chromatikSingleFileImporter(isPresented: $showsImport, allowedContentTypes: [.data]) { selection in
             switch selection {
             case let .success(file):
                 url = file
@@ -288,15 +288,6 @@ private struct InspectionToolView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(error ?? "")
-        }
-    }
-
-    private var contentTypes: [UTType] {
-        switch tool {
-        case .propertyList: [.propertyList, .xml]
-        case .archive: [.zip]
-        case .image: [.image]
-        default: [.item]
         }
     }
 
